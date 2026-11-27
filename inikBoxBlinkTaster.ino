@@ -16,9 +16,10 @@
   Benoetigte Bibliotheken (Bibliotheksverwalter der Arduino IDE):
   U8g2, Adafruit NeoPixel
 
-  Der Aufbau im loop ist derselbe wie bei "Blink without Delay" aus
-  Vorlesung 03: previousMillis merkt sich, wann zuletzt umgeschaltet
-  wurde, interval ist die Wartezeit dazwischen.
+  Taster:
+  - Schwarzer Taster (GPIO 4): blinkt schneller (interval wird kleiner)
+  - Roter Taster (GPIO 5):    blinkt langsamer (interval wird groesser)
+  - Am langsamen Ende stoppt das Blinken ganz; schwarzer Taster startet neu.
 */
 
 #include <Wire.h>
@@ -37,6 +38,15 @@ unsigned long previousMillis = 0;
 unsigned long interval = 300;   // Millisekunden je Phase
 bool ledState = false;          // leuchtet die LED gerade?
 int  farbe = 0;                 // 0 rot, 1 gruen, 2 blau
+
+bool blinkAktiv = true;         // ob die LED gerade blinkt
+
+const unsigned long INTERVAL_MIN = 50;    // Untergrenze: 50 ms
+const unsigned long INTERVAL_MAX = 2000;  // Obergrenze: 2000 ms
+const unsigned long SCHRITT = 50;         // Änderung pro Tastendruck (50 ms)
+
+unsigned long letzteTasterZeit = 0;       // fuer einfache Entprellung
+const unsigned long TASTER_PAUSE = 200;   // min. Abstand zwischen Tastendrucken
 
 void zeigeFarbe() {
   if (!ledState) {
@@ -73,15 +83,36 @@ void setup() {
 void loop() {
   unsigned long currentMillis = millis();
 
-  // ---- hier kommt deine Ergaenzung hin ----
-  // schwarzer Taster: schneller blinken, interval wird kleiner
-  // roter Taster:     langsamer blinken, interval wird groesser
-  // Denk an eine Untergrenze und eine Obergrenze.
-  //
-  // Zusatz: Am langsamen Ende soll das Blinken ganz aufhoeren,
-  // und der schwarze Taster soll es wieder starten.
+  // ---- Taster auswerten (LOW = gedrueckt, da INPUT_PULLUP) ----
+  bool schwGedrueckt = digitalRead(PIN_SCHW) == LOW;
+  bool rotGedrueckt  = digitalRead(PIN_ROT)  == LOW;
 
-  if (currentMillis - previousMillis >= interval) {
+  if (schwGedrueckt && currentMillis - letzteTasterZeit > TASTER_PAUSE) {
+    if (!blinkAktiv) {
+      // Blinken war gestoppt: wieder starten
+      blinkAktiv = true;
+      interval = 300;
+      previousMillis = currentMillis;
+    } else if (interval > INTERVAL_MIN) {
+      interval -= SCHRITT; // schneller blinken
+    }
+    letzteTasterZeit = currentMillis;
+  }
+
+  if (rotGedrueckt && currentMillis - letzteTasterZeit > TASTER_PAUSE) {
+    if (blinkAktiv) {
+      if (interval >= INTERVAL_MAX - SCHRITT) {
+        // Langsamstes Ende erreicht: Blinken ganz anhalten
+        blinkAktiv = false;
+      } else {
+        interval += SCHRITT; // langsamer blinken
+      }
+    }
+    letzteTasterZeit = currentMillis;
+  }
+
+  // ---- Nicht-blockierendes Blinken (wie Blink without Delay) ----
+  if (blinkAktiv && currentMillis - previousMillis >= interval) {
     previousMillis = currentMillis;
 
     ledState = !ledState;
