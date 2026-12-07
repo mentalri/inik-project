@@ -98,17 +98,35 @@ void zeigeAufDisplay() {
   display.clearBuffer();
   display.setFont(u8g2_font_6x10_tf);
   display.setCursor(0, 10);
+  switch(menuIndex){
+    case 0: {
+      display.print(temperatur, 1);
+      display.print(" C");
+      break;
+    }
+    case 1: {
+      display.print(feuchte, 1);
+      display.print(" %");
+      break;
+    }
+    case 2: {
+      display.print(druck, 1);
+      display.print(" hPa");
+      break;
+    }
+  }
+  /*
+  display.setCursor(0, 10);
   display.print(temperatur, 1);
   display.print(" C");
-
-  // AUFGABE (Stelle 2 von 3): Luftfeuchte in Zeile 2 (y = 21) und Luftdruck in Zeile 3
-  // (y = 32) anzeigen - nach demselben Muster wie die Temperatur.
   display.setCursor(0, 21);
   display.print(feuchte, 1);
   display.print(" %");
   display.setCursor(0, 32);
   display.print(druck, 1);
   display.print(" hPa");
+  */
+
 
   display.setFont(u8g2_font_4x6_tf);   // kleine Schrift, damit die Adresse passt
   display.setCursor(0, 46);
@@ -139,8 +157,29 @@ void sendeSeite() {
   } else if (feuchte > FEUCHTE_MAX) {
     seite += "<p style='color:red'><b>Warnung: Luft zu feucht (ueber 60 %) - bitte lueften!</b></p>";
   }
+  // Menue: aktuelle Seite und Links zum Umschalten
+  seite += "<p>Display zeigt Seite " + String(menuIndex + 1) + " von 3</p>";
+  seite += "<p><a href='/weiter'>Weiter</a> | <a href='/start'>Zur ersten Seite</a></p>";
   seite += "</body></html>";
   server.send(200, "text/html", seite);
+}
+
+// Nach dem Umschalten zurueck auf die Hauptseite leiten (Redirect).
+// So bekommt der Browser eine Antwort, und das automatische Neuladen
+// der Hauptseite ruft nicht immer wieder /weiter auf.
+void zurueckZurHauptseite() {
+  server.sendHeader("Location", "/");
+  server.send(303, "text/plain", "");
+}
+
+void sendeSeiteStart() {
+  menuIndex = 0;
+  zurueckZurHauptseite();
+}
+
+void sendeSeiteWeiter() {
+  menuIndex = (menuIndex + 1) % 3;
+  zurueckZurHauptseite();
 }
 
 // ZUSATZ: LED blinkt gelb (zu trocken) oder rot (zu feucht), sonst aus.
@@ -169,6 +208,9 @@ void warnung() {
 void setup() {
   Serial.begin(115200);
   Wire.begin(8, 10);
+
+  pinMode(TASTER_SCHWARZ, INPUT_PULLUP);   // offen = HIGH, gedrueckt = LOW
+  pinMode(TASTER_ROT, INPUT_PULLUP);
 
   display.begin();
   display.clearBuffer();
@@ -210,7 +252,9 @@ void setup() {
   }
 
   // ---------- Webserver starten ----------
-  server.on("/", sendeSeite);   // Adresse "/" -> Funktion sendeSeite
+  server.on("/", sendeSeite);   // Adresse "/" -> Funktion 
+  server.on("/start", sendeSeiteStart);   // Adresse "/start"  -> erste Seite
+  server.on("/weiter", sendeSeiteWeiter); // Adresse "/weiter" -> naechste Seite
   server.begin();
 
   messen();
@@ -225,18 +269,21 @@ void loop() {
     messen();
     zeigeAufDisplay();
   }
-  if(millis() - letzterTaster >= TASTER_ABSTAND)
-  {
-      if (digitalRead(TASTER_SCHWARZ) == LOW) {
+  warnung();                    // ZUSATZ
+  if (millis() - letzterTaster >= TASTER_ABSTAND) {
+    if (digitalRead(TASTER_SCHWARZ) == LOW) {
       menuIndex = (menuIndex + 1) % 3;
-    }
-    if (digitalRead(TASTER_ROT) == LOW) {
+      letzterTaster = millis();
+    } else if (digitalRead(TASTER_ROT) == LOW) {
       menuIndex = 0;
-    }
-    if (menuIndex != letzterIndex) {
-      zeigeWert(menuIndex);
-      letzterIndex = menuIndex;
+      letzterTaster = millis();
     }
   }
-  warnung();                    // ZUSATZ
+
+  // Seite gewechselt (Taster oder Webseite)? Dann sofort neu zeichnen,
+  // nicht erst bei der naechsten Messung.
+  if (menuIndex != letzterIndex) {
+    zeigeAufDisplay();
+    letzterIndex = menuIndex;
+  }
 }
