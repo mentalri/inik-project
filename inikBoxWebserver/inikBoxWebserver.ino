@@ -43,6 +43,7 @@
 #include <Adafruit_BMP280.h>
 #include <WiFi.h>
 #include <WebServer.h>
+#include <Adafruit_NeoPixel.h>      // ZUSATZ: RGB-LED fuer die Warnung
 #include "zugangsdaten.h"
 
 U8G2_SSD1306_64X48_ER_F_HW_I2C display(U8G2_R0, U8X8_PIN_NONE);
@@ -50,12 +51,29 @@ Adafruit_AHTX0  aht;
 Adafruit_BMP280 bmp;
 WebServer server(80);        // 80 ist der uebliche Port fuer Webseiten
 
+// ZUSATZ: Warnung bei Luftfeuchte unter 30 % (gelb) oder ueber 60 % (rot)
+const int PIN_LED = 7;
+Adafruit_NeoPixel led(1, PIN_LED, NEO_GRB + NEO_KHZ800);
+const float FEUCHTE_MIN = 30.0;
+const float FEUCHTE_MAX = 60.0;
+unsigned long letztesBlinken = 0;
+const unsigned long BLINK_ABSTAND = 500;   // halbe Sekunde an, halbe aus
+bool ledAn = false;
+
 float temperatur = 0;        // Grad Celsius
 float feuchte    = 0;        // Prozent relative Luftfeuchte - noch nicht gemessen
 float druck      = 0;        // Hektopascal                  - noch nicht gemessen
 
 unsigned long letzteMessung = 0;
 const unsigned long MESS_ABSTAND = 2000;   // alle 2 Sekunden messen
+
+const int TASTER_SCHWARZ = 4;   // weiter
+const int TASTER_ROT     = 5;   // zurueck
+unsigned long letzterTaster = 0;
+const unsigned long TASTER_ABSTAND = 200;   // alle 0,2 Sekunden
+
+int menuIndex   = 0;
+int letzterIndex = -1;
 
 // ---------- Eingabe ----------
 void messen() {
@@ -69,6 +87,10 @@ void messen() {
   //   danach steht der Wert in f.relative_humidity
   // Den Luftdruck liefert bmp.readPressure() in Pascal.
   // Rechne ihn in Hektopascal um.
+  sensors_event_t f, t;
+  aht.getEvent(&f, &t);
+  feuchte = f.relative_humidity;
+  druck = bmp.readPressure() / 100.0;   // Pa -> hPa
 }
 
 // ---------- Ausgabe 1: Display ----------
@@ -81,6 +103,12 @@ void zeigeAufDisplay() {
 
   // AUFGABE (Stelle 2 von 3): Luftfeuchte in Zeile 2 (y = 21) und Luftdruck in Zeile 3
   // (y = 32) anzeigen - nach demselben Muster wie die Temperatur.
+  display.setCursor(0, 21);
+  display.print(feuchte, 1);
+  display.print(" %");
+  display.setCursor(0, 32);
+  display.print(druck, 1);
+  display.print(" hPa");
 
   display.setFont(u8g2_font_4x6_tf);   // kleine Schrift, damit die Adresse passt
   display.setCursor(0, 46);
@@ -103,8 +131,39 @@ void sendeSeite() {
   seite += "<h1>Meine IniK-Box</h1>";
   seite += "<p>Temperatur: " + String(temperatur, 1) + " &deg;C</p>";
   // AUFGABE (Stelle 3 von 3): je eine Zeile fuer Luftfeuchte und Luftdruck ergaenzen
+  seite += "<p>Luftfeuchte: " + String(feuchte, 1) + " %</p>";
+  seite += "<p>Luftdruck: " + String(druck, 1) + " hPa</p>";
+  // ZUSATZ: Warnung auf der Webseite
+  if (feuchte < FEUCHTE_MIN) {
+    seite += "<p style='color:#b8860b'><b>Warnung: Luft zu trocken (unter 30 %)!</b></p>";
+  } else if (feuchte > FEUCHTE_MAX) {
+    seite += "<p style='color:red'><b>Warnung: Luft zu feucht (ueber 60 %) - bitte lueften!</b></p>";
+  }
   seite += "</body></html>";
   server.send(200, "text/html", seite);
+}
+
+// ZUSATZ: LED blinkt gelb (zu trocken) oder rot (zu feucht), sonst aus.
+// Aufbau wie "Blink without Delay", damit der Webserver nicht blockiert wird.
+void warnung() {
+  if (feuchte >= FEUCHTE_MIN && feuchte <= FEUCHTE_MAX) {
+    led.clear();
+    led.show();
+    ledAn = false;
+    return;
+  }
+  if (millis() - letztesBlinken >= BLINK_ABSTAND) {
+    letztesBlinken = millis();
+    ledAn = !ledAn;
+    if (!ledAn) {
+      led.clear();
+    } else if (feuchte < FEUCHTE_MIN) {
+      led.setPixelColor(0, led.Color(255, 180, 0));   // gelb
+    } else {
+      led.setPixelColor(0, led.Color(255, 0, 0));     // rot
+    }
+    led.show();
+  }
 }
 
 void setup() {
@@ -117,6 +176,11 @@ void setup() {
   display.setCursor(0, 20);
   display.print("Verbinde");
   display.sendBuffer();
+
+  led.begin();                  // ZUSATZ
+  led.setBrightness(40);
+  led.clear();
+  led.show();
 
   if (!aht.begin())     Serial.println("AHT20 meldet sich nicht (0x38)");
   if (!bmp.begin(0x76)) Serial.println("BMP280 meldet sich nicht (0x76)");
@@ -161,4 +225,18 @@ void loop() {
     messen();
     zeigeAufDisplay();
   }
+  if(millis() - letzterTaster >= TASTER_ABSTAND)
+  {
+      if (digitalRead(TASTER_SCHWARZ) == LOW) {
+      menuIndex = (menuIndex + 1) % 3;
+    }
+    if (digitalRead(TASTER_ROT) == LOW) {
+      menuIndex = 0;
+    }
+    if (menuIndex != letzterIndex) {
+      zeigeWert(menuIndex);
+      letzterIndex = menuIndex;
+    }
+  }
+  warnung();                    // ZUSATZ
 }
